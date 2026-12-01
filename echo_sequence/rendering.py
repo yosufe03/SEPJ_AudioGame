@@ -95,8 +95,8 @@ class GameRenderer:
     def draw_tutorial(self) -> None:
         self.draw_text("HOW TO PLAY", self.title_font, FOREGROUND, 100)
         lines = (
-            "Listen to the growing sequence, then repeat it.",
-            "Use the arrow keys or number keys 1-4:",
+            "Listen to the growing sequence; wait for Your turn.",
+            "Then repeat it with the arrow keys or number keys 1-4:",
             "Up / 1       Right / 2",
             "Down / 3     Left / 4",
             "The sequence is audio-only. Avoid mistakes!",
@@ -104,6 +104,68 @@ class GameRenderer:
         )
         for index, line in enumerate(lines):
             self.draw_text(line, self.small_font, FOREGROUND, 205 + index * 43)
+
+    def draw_leaderboard(self, game: SimonPygame) -> None:
+        title = f"{game.leaderboard_mode.upper()} LEADERBOARD"
+        self.draw_text(title, self.title_font, FOREGROUND, 75)
+        self.draw_text(
+            f"{DIFFICULTIES[game.leaderboard_difficulty].name} difficulty",
+            self.font,
+            ACCENT,
+            125,
+        )
+        self.draw_text(
+            "Left/Right: mode   Up/Down: difficulty",
+            self.small_font,
+            MUTED,
+            165,
+        )
+
+        if game.leaderboard_error:
+            self.draw_text(
+                game.leaderboard_error[:72], self.small_font, (255, 130, 130), 260
+            )
+        elif not game.leaderboard_scores:
+            self.draw_text("No scores yet.", self.font, MUTED, 260)
+        else:
+            for index, entry in enumerate(game.leaderboard_scores):
+                elapsed = (
+                    f"{entry.elapsed:.2f}s"
+                    if game.leaderboard_mode == "time"
+                    and entry.elapsed is not None
+                    else ""
+                )
+                row = f"{index + 1:>2}. {entry.name:<16} {entry.score:>3}  {elapsed}"
+                self.draw_text(
+                    row, self.small_font, FOREGROUND, 205 + index * 29
+                )
+        self.draw_text("Enter or Escape: return", self.small_font, MUTED, 525)
+
+    def draw_name_entry(self, game: SimonPygame) -> None:
+        self.draw_text("SAVE YOUR SCORE", self.title_font, FOREGROUND, 115)
+        self.draw_text(
+            f"Score: {game.score}    Mode: "
+            f"{'Time' if game.time_mode is not None else 'Endless'}",
+            self.font,
+            FOREGROUND,
+            220,
+        )
+        self.draw_text(
+            game.record_name or "Type your name (default: Player)",
+            self.font,
+            ACCENT,
+            290,
+        )
+        self.draw_text(
+            "Enter: save   Backspace: delete   Escape: skip",
+            self.small_font,
+            MUTED,
+            390,
+        )
+        if game.record_error:
+            self.draw_text(
+                game.record_error[:76], self.small_font, (255, 130, 130), 460
+            )
 
     def draw_game(self, game: SimonPygame) -> None:
         self.draw_text(f"Score: {game.score}", self.font, FOREGROUND, 42, 100)
@@ -142,7 +204,7 @@ class GameRenderer:
             hint = "Listen..."
         elif game.state == "waiting":
             hint = (
-                f"Repeat the sequence: "
+                f"Your turn: repeat the sequence "
                 f"{len(game.player_input)}/{len(game.sequence)}"
             )
         elif game.state in ("game_over", "result"):
@@ -154,7 +216,7 @@ class GameRenderer:
 
         if game.state == "game_over":
             self.draw_text(
-                "Enter: play again     Escape: menu", self.small_font, MUTED, 535
+                "Enter: submit score     Escape: menu", self.small_font, MUTED, 535
             )
         elif game.state == "waiting":
             self.draw_text("Use arrow keys or 1-4", self.small_font, MUTED, 535)
@@ -169,6 +231,10 @@ class GameRenderer:
             self.draw_settings(game)
         elif game.state == "tutorial":
             self.draw_tutorial()
+        elif game.state == "leaderboard":
+            self.draw_leaderboard(game)
+        elif game.state == "name_entry":
+            self.draw_name_entry(game)
         else:
             self.draw_game(game)
 

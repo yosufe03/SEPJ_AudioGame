@@ -6,6 +6,7 @@ import pygame
 
 from . import audio
 from .game import DIFFICULTIES
+from .leaderboard import LeaderboardEntry, LeaderboardStore, MODES
 from .modes.endless import EndlessMode
 from .modes.time import TimeMode
 from .rendering import GameRenderer, WINDOW_SIZE
@@ -30,7 +31,7 @@ KEYS = {
 
 
 class SimonPygame:
-    MAIN_OPTIONS = ("Play", "Settings", "Quit")
+    MAIN_OPTIONS = ("Play", "Settings", "Leaderboard", "Quit")
     PLAY_OPTIONS = ("Endless", "Time", "Tutorial", "Back")
     SETTINGS_OPTIONS = ("Difficulty", "Speech", "Back")
     MENUS = {
@@ -57,6 +58,7 @@ class SimonPygame:
         self.clock = pygame.time.Clock()
         self.renderer = GameRenderer(self.screen)
         self.speech = SpeechQueue()
+        self.leaderboard = LeaderboardStore()
 
         self.state = "menu"
         self.option_index = 0
@@ -76,11 +78,25 @@ class SimonPygame:
         self.active_key: str | None = None
         self.flash_pending = False
         self.pending_feedback: pygame.mixer.Sound | None = None
+        self.leaderboard_mode_index = 0
+        self.leaderboard_difficulty_index = self.difficulty_index
+        self.leaderboard_scores: list[LeaderboardEntry] = []
+        self.leaderboard_error = ""
+        self.record_name = ""
+        self.record_error = ""
         self.announce_selection()
 
     @property
     def difficulty(self) -> str:
         return self.DIFFICULTY_NAMES[self.difficulty_index]
+
+    @property
+    def leaderboard_mode(self) -> str:
+        return MODES[self.leaderboard_mode_index]
+
+    @property
+    def leaderboard_difficulty(self) -> str:
+        return self.DIFFICULTY_NAMES[self.leaderboard_difficulty_index]
 
     def speak(self, text: str) -> None:
         if self.speech_enabled:
@@ -89,7 +105,19 @@ class SimonPygame:
 
     def announce_selection(self) -> None:
         if self.state == "tutorial":
-            self.speak("Tutorial. Use arrow keys or number keys one through four.")
+            self.speak(
+                "Tutorial. Listen, wait for Your turn, then repeat the sounds "
+                "using arrow keys or number keys one through four."
+            )
+            return
+        if self.state == "leaderboard":
+            self.speak(
+                f"Leaderboard. {self.leaderboard_mode.title()} mode, "
+                f"{DIFFICULTIES[self.leaderboard_difficulty].name} difficulty."
+            )
+            return
+        if self.state == "name_entry":
+            self.speak("Enter your name for the leaderboard.")
             return
         option = self.MENUS[self.state][self.option_index]
         if self.state == "settings" and option != "Back":
@@ -157,6 +185,7 @@ class SimonPygame:
         if self.flash_index >= len(self.sequence):
             self.flash_pending = False
             self.active_key = None
+            self.speak("Your turn.")
             self.state = "waiting"
             self.player_input = ""
             if self.time_mode is not None:
@@ -230,12 +259,42 @@ class SimonPygame:
         self.option_index = self.parent_option_index
         self.announce_selection()
 
-    def handle_keydown(self, key: int) -> bool:
+    def handle_keydown(self, key: int, character: str = "") -> bool:
+        # Handle Tab key to switch to leaderboard with speech when not already on leaderboard
+        if key == pygame.K_TAB and self.state != "leaderboard":
+            self.state = "leaderboard"
+            self.leaderboard_mode_index = 0
+            self.leaderboard_difficulty_index = self.difficulty_index
+            self.load_leaderboard()
+            self.announce_selection()
+            return True
+        # If already on leaderboard, allow further handling (e.g., TTS readout)
+
         if key == pygame.K_ESCAPE:
             if self.state != "menu":
                 self.return_to_menu()
             return True
 
+        if self.state == "name_entry":
+            return self.handle_name_entry_key(key, character)
+        # Tab key on leaderboard reads out scores via TTS
+        if self.state == "leaderboard" and key == pygame.K_TAB:
+            if self.leaderboard_scores:
+                lines = []
+                for i, entry in enumerate(self.leaderboard_scores[:5]):
+                    lines.append(f"{i+1}. {entry.name} score {entry.score}")
+                self.speak("Top scores: " + ", ".join(lines))
+            else:
+                self.speak("No scores available.")
+            return True
+        if self.state == "leaderboard":
+            return self.handle_leaderboard_key(key)
+        if self.state == "game_over" and key in (pygame.K_RETURN, pygame.K_SPACE):
+            self.state = "name_entry"
+            self.record_name = ""
+            self.record_error = ""
+            self.announce_selection()
+            return True
         if self.state in self.MENUS:
             return self.handle_menu_key(key)
         if self.state == "waiting" and key in KEYS:
@@ -271,9 +330,16 @@ class SimonPygame:
             if option == "Quit":
                 return False
             self.parent_option_index = self.option_index
-            self.state = "play_menu" if option == "Play" else "settings"
-            self.option_index = 0
-            self.announce_selection()
+            if option == "Leaderboard":
+                self.state = "leaderboard"
+                self.leaderboard_mode_index = 0
+                self.leaderboard_difficulty_index = self.difficulty_index
+                self.load_leaderboard()
+                self.announce_selection()
+            else:
+                self.state = "play_menu" if option == "Play" else "settings"
+                self.option_index = 0
+                self.announce_selection()
         elif option == "Endless":
             self.start_game()
         elif option == "Time":
@@ -284,6 +350,70 @@ class SimonPygame:
         else:
             self.return_to_menu()
         return True
+
+    def handle_leaderboard_key(self, key: int) -> bool:
+        if key in (pygame.K_LEFT, pygame.K_RIGHT):
+            direction = -1 if key == pygame.K_LEFT else 1
+            self.leaderboard_mode_index = (
+                self.leaderboard_mode_index + direction
+            ) % len(MODES)
+            self.load_leaderboard()
+            self.announce_selection()
+        elif key in (pygame.K_UP, pygame.K_DOWN):
+            direction = -1 if key == pygame.K_UP else 1
+            self.leaderboard_difficulty_index = (
+                self.leaderboard_difficulty_index + direction
+            ) % len(self.DIFFICULTY_NAMES)
+            self.load_leaderboard()
+            self.announce_selection()
+        elif key in (pygame.K_RETURN, pygame.K_SPACE):
+            self.return_to_menu()
+        return True
+
+    def handle_name_entry_key(self, key: int, character: str) -> bool:
+        if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            mode = "time" if self.time_mode is not None else "endless"
+            elapsed = self.time_mode.elapsed if self.time_mode is not None else None
+            try:
+                self.leaderboard_scores = self.leaderboard.add_score(
+                    mode,
+                    self.difficulty,
+                    self.record_name or "Player",
+                    self.score,
+                    elapsed,
+                )
+            except (OSError, ValueError) as error:
+                self.record_error = f"Could not save score: {error}"
+                return True
+            self.leaderboard_mode_index = MODES.index(mode)
+            self.leaderboard_difficulty_index = self.difficulty_index
+            self.leaderboard_error = ""
+            self.state = "leaderboard"
+            self.load_leaderboard()
+            self.announce_selection()
+        elif key == pygame.K_BACKSPACE:
+            self.record_name = self.record_name[:-1]
+        else:
+            self.add_name_character(character)
+        return True
+
+    def add_name_character(self, character: str) -> None:
+        if (
+            len(self.record_name) < 16
+            and character.isprintable()
+            and (character.isalnum() or character in " _-")
+        ):
+            self.record_name += character
+
+    def load_leaderboard(self) -> None:
+        try:
+            self.leaderboard_scores = self.leaderboard.get_scores(
+                self.leaderboard_mode, self.leaderboard_difficulty
+            )
+            self.leaderboard_error = ""
+        except (OSError, ValueError) as error:
+            self.leaderboard_scores = []
+            self.leaderboard_error = f"Leaderboard unavailable: {error}"
 
     def update(self, elapsed: float) -> None:
         if self.speech.is_busy:
@@ -345,7 +475,8 @@ class SimonPygame:
         if self.time_mode is None:
             return
         self.result_message = (
-            f"Time mode complete! Score: {self.score}/"
+            f"Time mode finished! Score: {self.score} points. "
+            f"Correct rounds: {self.time_mode.correct_rounds}/"
             f"{self.time_mode.TOTAL_ROUNDS}. "
             f"Total time: {self.time_mode.elapsed:.2f}s"
         )
@@ -364,7 +495,7 @@ class SimonPygame:
                     if event.type == pygame.QUIT:
                         running = False
                     elif event.type == pygame.KEYDOWN:
-                        running = self.handle_keydown(event.key)
+                        running = self.handle_keydown(event.key, event.unicode)
                 self.update(elapsed)
                 self.draw()
         finally:
