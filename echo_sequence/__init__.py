@@ -1,0 +1,1 @@
+"""Echo Sequence game package."""
