@@ -27,13 +27,24 @@ def test_time_mode_shares_score_and_attempts_between_rounds():
 
     first_round = trial.start_round()
     assert trial.check_answer(first_round) is True
-    assert trial.score == 1
+    assert trial.score == trial.BASE_SCORE
+    assert trial.correct_rounds == 1
 
     second_round = trial.start_round()
     assert trial.check_answer(["2", "2", "2", "2"]) is False
-    assert trial.score == 1
+    assert trial.score == trial.BASE_SCORE
     assert trial.attempts_left == trial.game.max_attempts - 1
     assert len(second_round) == trial.SEQUENCE_LENGTH
+
+
+def test_time_mode_awards_more_points_for_a_faster_correct_answer():
+    trial = TimeMode("easy")
+    sequence = trial.start_round()
+    trial.begin_input()
+    trial.update(5, awaiting_input=True)
+
+    assert trial.check_answer(sequence) is True
+    assert trial.score == trial.BASE_SCORE + 15 * trial.POINTS_PER_SECOND_LEFT
 
 
 def test_time_mode_round_timeout_uses_difficulty_input_limit():
@@ -55,5 +66,6 @@ def test_time_mode_stops_after_ten_rounds():
 
     assert trial.finished is True
     assert trial.rounds_completed == trial.TOTAL_ROUNDS
+    assert trial.score == trial.TOTAL_ROUNDS * trial.BASE_SCORE
     with pytest.raises(RuntimeError, match="Cannot start another"):
         trial.start_round()
